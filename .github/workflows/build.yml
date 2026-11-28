@@ -11,6 +11,46 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      - name: Wrox patch
+        run: |
+          python3 - <<'EOF'
+          import re, sys
+
+          def patch(path, pattern, hook_fn, label):
+              s = open(path, encoding='utf-8').read()
+              if '/*WROX*/' in s:
+                  print('already patched:', label)
+                  return True
+              m = re.search(pattern, s)
+              if not m:
+                  print('HOOK NOT FOUND:', label)
+                  return False
+              s = s[:m.end()] + hook_fn(m) + s[m.end():]
+              open(path, 'w', encoding='utf-8').write(s)
+              print('patched:', label)
+              return True
+
+          base = 'TMessagesProj/src/main/java/org/telegram/'
+          rets = {'void': 'return;', 'int': 'return 0;', 'boolean': 'return false;'}
+
+          ok = patch(base + 'messenger/SendMessagesHelper.java',
+              r'public\s+(\w+)\s+sendMessage\(\s*(?:final\s+)?SendMessageParams\s+(\w+)\s*\)\s*\{',
+              lambda m: ' /*WROX*/ if (WroxCommands.handle(currentAccount, %s)) { %s } ' % (m.group(2), rets.get(m.group(1), 'return;')),
+              'commands')
+
+          patch(base + 'tgnet/ConnectionsManager.java',
+              r'public\s+int\s+sendRequest\(\s*(?:final\s+)?TLObject\s+(\w+)\s*,[^)]*?boolean\s+immediate\s*\)\s*\{',
+              lambda m: ' /*WROX*/ if (org.telegram.messenger.WroxCommands.ghostBlock(%s)) { return 0; } ' % m.group(1),
+              'ghost')
+
+          patch(base + 'messenger/UserConfig.java',
+              r'public\s+boolean\s+isPremium\(\s*\)\s*\{',
+              lambda m: ' /*WROX*/ if (WroxCommands.premiumLocal()) { return true; } ',
+              'premium')
+
+          if not ok:
+              sys.exit(1)
+          EOF
       - run: chmod +x gradlew
       - run: ./gradlew :TMessagesProj_App:assembleAfatRelease --no-daemon
       - uses: actions/upload-artifact@v4
